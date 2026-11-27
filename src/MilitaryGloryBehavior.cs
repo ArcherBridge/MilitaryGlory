@@ -1051,7 +1051,10 @@ namespace MilitaryGlory
                 DefaultSkills.Steward, DefaultSkills.Medicine, DefaultSkills.Engineering };
             var values = new int[mental.Length];
             var random = new System.Random(seed * 397 ^ merit);
-            for (int i = 0; i < merit * 6; i++) values[random.Next(values.Length)]++;
+            int totalSkillPoints = System.Math.Max(0, (int)System.Math.Round(
+                2000d * System.Math.Log10(System.Math.Max(1, merit)) - 3200d,
+                System.MidpointRounding.AwayFromZero));
+            for (int i = 0; i < totalSkillPoints; i++) values[random.Next(values.Length)]++;
 
             // Keep the random allocation, but prevent a generated lord from having one
             // mental skill more than three times another. Moving points after the draw
