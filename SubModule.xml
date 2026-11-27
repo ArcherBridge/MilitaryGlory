@@ -19,7 +19,7 @@
   <SubModules>
     <SubModule>
       <Name value="Military Glory" />
-      <DLLName value="MilitaryGlory.dll" />
+      <DLLName value="MilitaryGlory.Fixed.dll" />
       <SubModuleClassType value="MilitaryGlory.SubModule" />
       <Tags><Tag key="DedicatedServerType" value="none" /></Tags>
     </SubModule>

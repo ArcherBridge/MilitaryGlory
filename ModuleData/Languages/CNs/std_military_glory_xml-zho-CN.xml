@@ -2,6 +2,25 @@
 <base xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" type="string">
   <tags><tag language="简体中文" /></tags>
   <strings>
+    <string id="MG_UI_LEDGER" text="&#x540D;&#x5355;" />
+    <string id="MG_UI_LEDGER_TITLE" text="&#x58EB;&#x5175;&#x603B;&#x540D;&#x5355;" />
+    <string id="MG_UI_ORIGIN" text="&#x62DB;&#x52DF;&#x5730;&#x70B9;" />
+    <string id="MG_LEDGER_IN_PARTY" text="&#x5728;&#x961F;&#x4F0D;&#x4E2D;" />
+    <string id="MG_LEDGER_DEAD" text="&#x9635;&#x4EA1;" />
+    <string id="MG_LEDGER_PROMOTED" text="&#x5DF2;&#x518C;&#x5C01;" />
+    <string id="MG_LEDGER_DESERTED" text="&#x9003;&#x8DD1;" />
+    <string id="MG_LEDGER_DEFEATED" text="&#x6218;&#x8D25;" />
+    <string id="MG_LEDGER_MISSING" text="&#x5931;&#x8E2A;" />
+    <string id="MG_LEDGER_SACRIFICED" text="&#x63A9;&#x62A4;&#x64A4;&#x9000;&#x65F6;&#x9635;&#x4EA1;" />
+    <string id="MG_ORIGIN_RECRUITED_PRISONER" text="&#x62DB;&#x964D; / &#x6536;&#x7F16;" />
+    <string id="MG_ORIGIN_QUEST_REWARD" text="&#x4EFB;&#x52A1;&#x5956;&#x52B1;&#x62DB;&#x52DF;" />
+    <string id="MG_ORIGIN_OTHER" text="&#x5176;&#x4ED6;&#x9014;&#x5F84;&#x52A0;&#x5165;" />
+    <string id="MG_STATUS_TRANSFERRED" text="&#x8F6C;&#x79FB; / &#x9063;&#x6563;" />
+    <string id="MG_STATUS_TRANSFER_GARRISON" text="&#x8F6C;&#x79FB;&#x81F3;&#x9A7B;&#x519B;&#xFF1A;" />
+    <string id="MG_STATUS_TRANSFER_PARTY" text="&#x8F6C;&#x79FB;&#x81F3; " />
+    <string id="MG_STATUS_PARTY_SUFFIX" text=" &#x7684;&#x961F;&#x4F0D;" />
+    <string id="MG_ORIGIN_GARRISON_PREFIX" text="&#x6765;&#x81EA;&#x9A7B;&#x519B;&#xFF1A;" />
+    <string id="MG_ORIGIN_PARTY_PREFIX" text="&#x4ECE; " />
     <string id="MG_DLG_NO_FIEF" text="长官，您还没有可授予我的城镇或城堡，我无法建立新的贵族家族。" />
     <string id="MG_DLG_NO_GOLD" text="长官，您目前无法为我提供建立家族所需的20000第纳尔。" />
     <string id="MG_DLG_NO_INFLUENCE" text="长官，您的影响力不足以册封贵族；册封需要500影响力。" />
@@ -70,5 +89,20 @@
     <string id="MG_PARTIAL_FAIL" text="领主已建立，但原版后续步骤未全部完成：" />
     <string id="MG_FAIL_PREFIX" text="册封失败：" />
     <string id="MG_RELATIVE_FAIL" text="领主已册封，但原版家族成员生成步骤失败：" />
+    <string id="MG_UI_GUARDS" text="禁军" />
+    <string id="MG_UI_MERIT" text="军功值" />
+    <string id="MG_UI_SOURCE" text="兵源" />
+    <string id="MG_UI_STATE" text="状态" />
+    <string id="MG_UI_KILLS_SHORT" text="杀敌" />
+    <string id="MG_UI_WOUNDS_SHORT" text="受伤" />
+    <string id="MG_UI_MERIT_SHORT" text="军功" />
+    <string id="MG_UI_JOIN_DATE" text="入队时间" />
+    <string id="MG_UI_LEAVE_DATE" text="离队时间" />
+    <string id="MG_SEASON_SPRING" text="春" />
+    <string id="MG_SEASON_SUMMER" text="夏" />
+    <string id="MG_SEASON_AUTUMN" text="秋" />
+    <string id="MG_SEASON_WINTER" text="冬" />
+    <string id="MG_DATE_YEAR_SUFFIX" text="年" />
+    <string id="MG_DATE_DAY_SUFFIX" text="日" />
   </strings>
 </base>

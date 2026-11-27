@@ -25,6 +25,16 @@ namespace MilitaryGlory
         // Null means the soldier is still present in a tracked roster. Historical records
         // are retained permanently and merely hidden from the live roster UI.
         [SaveableField(11)] public string InactiveStatus;
+        // Human-readable destination/reason captured while the source party still exists.
+        [SaveableField(12)] public string InactiveStatusText;
+        [SaveableField(13)] public string PendingDestinationText;
+        // Year 0 marks a record from an older mod version whose historical date is unknown.
+        [SaveableField(14)] public int JoinedYear;
+        [SaveableField(15)] public int JoinedSeason;
+        [SaveableField(16)] public int JoinedDay;
+        [SaveableField(17)] public int LeftYear;
+        [SaveableField(18)] public int LeftSeason;
+        [SaveableField(19)] public int LeftDay;
 
         public bool IsActive => string.IsNullOrEmpty(InactiveStatus);
 
@@ -113,6 +123,22 @@ namespace MilitaryGlory
             PartyId = partyId;
             BirthplaceSettlementId = birthplaceSettlementId;
             OriginText = originText;
+            CaptureJoinedDate(CampaignTime.Now);
+        }
+
+        private void CaptureJoinedDate(CampaignTime time)
+        {
+            JoinedYear = time.GetYear;
+            JoinedSeason = (int)time.GetSeasonOfYear;
+            JoinedDay = time.GetDayOfSeason;
+        }
+
+        public void CaptureLeftDate(CampaignTime time)
+        {
+            if (LeftYear > 0) return;
+            LeftYear = time.GetYear;
+            LeftSeason = (int)time.GetSeasonOfYear;
+            LeftDay = time.GetDayOfSeason;
         }
     }
 }

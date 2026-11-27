@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.Party;
 using TaleWorlds.CampaignSystem.Party.PartyComponents;
@@ -20,6 +21,20 @@ namespace MilitaryGlory
         private const string InactiveDead = "dead";
         private const string InactiveLeft = "left";
         private const string InactivePromoted = "promoted";
+        // Every state-changing call must name the authoritative event that proved this
+        // individual was lost. Roster reconciliation and UI reads deliberately have no
+        // value in this enum and therefore cannot retire an identity.
+        private enum ConfirmedLossEvent
+        {
+            Desertion,
+            GarrisonTransfer,
+            PartyScreenDeparture,
+            PartyDefeat,
+            BattleDeath,
+            Ennoblement,
+            RetreatSacrifice,
+            ConfirmedDismissal
+        }
         private List<SoldierRecord> _records = new List<SoldierRecord>();
         private int _nextNumber = 1;
         private bool _trackingInitialized;
@@ -40,13 +55,17 @@ namespace MilitaryGlory
         public override void RegisterEvents()
         {
             CampaignEvents.OnSessionLaunchedEvent.AddNonSerializedListener(this, OnSessionLaunched);
-            CampaignEvents.HourlyTickEvent.AddNonSerializedListener(this, SynchronizeAll);
+            CampaignEvents.HourlyTickEvent.AddNonSerializedListener(this, OnHourlyTick);
             CampaignEvents.PlayerUpgradedTroopsEvent.AddNonSerializedListener(this, OnPlayerUpgradedTroops);
             // RecruitmentVM.OnDone, tavern mercenary recruitment and the native main-party
             // prisoner conversion path all dispatch this player-facing event with the exact
             // troop type and confirmed count. OnTroopRecruitedEvent belongs to a different
             // generic recruitment path and is not reliably raised by the village UI.
             CampaignEvents.OnUnitRecruitedEvent.AddNonSerializedListener(this, OnUnitRecruited);
+            CampaignEvents.OnTroopRecruitedEvent.AddNonSerializedListener(this, OnTroopRecruited);
+            CampaignEvents.OnMainPartyPrisonerRecruitedEvent.AddNonSerializedListener(this, OnPrisonersRecruited);
+            CampaignEvents.OnTroopsDesertedEvent.AddNonSerializedListener(this, OnTroopsDeserted);
+            CampaignEvents.OnTroopGivenToSettlementEvent.AddNonSerializedListener(this, OnTroopGivenToSettlement);
             CampaignEvents.MapEventStarted.AddNonSerializedListener(this, OnMapEventStarted);
             CampaignEvents.BattleStarted.AddNonSerializedListener(this, OnBattleStarted);
             CampaignEvents.BeforeMissionOpenedEvent.AddNonSerializedListener(this, OnBeforeMissionOpened);
@@ -80,6 +99,17 @@ namespace MilitaryGlory
             {
                 if (record.Defeats < 0) record.Defeats = 0;
                 if (record.Wounds < 0) record.Wounds = 0;
+                // "missing" was produced solely by the old roster-count inference and
+                // never represented an authoritative loss event. Repair those dossiers on
+                // load instead of preserving an unsupported identity change.
+                if (record.InactiveStatus == "missing")
+                {
+                    record.InactiveStatus = null;
+                    record.InactiveStatusText = null;
+                    record.LeftYear = 0;
+                    record.LeftSeason = 0;
+                    record.LeftDay = 0;
+                }
             }
 
             if (_nextNumber < 1) _nextNumber = 1;
@@ -101,11 +131,9 @@ namespace MilitaryGlory
             // Migrate saves that used the main party's transient PartyBase id.
             if (mainParty != null)
                 foreach (var record in _records.Where(x => x.PartyId == mainParty.Id)) record.PartyId = mainId;
-            // Numbered soldiers belong exclusively to the player-led party. Records left in
-            // old garrison ledgers are historical departures; they must never reattach when a
-            // garrison is recreated or when troops are taken back from it.
-            foreach (var record in _records.Where(x => x.IsActive && x.PartyId != mainId).ToList())
-                ArchiveRecord(record, InactiveLeft);
+            // Loading and migration may normalize ownership identifiers, but must never
+            // change an identity's active/inactive state. Only a confirmed gameplay event
+            // is allowed to retire a dossier.
             // Party-screen transactions cannot survive a save/load. Treat leftovers as cancelled.
             foreach (var record in _records) record.PendingDestinationPartyId = null;
             SynchronizeAll();
@@ -185,15 +213,103 @@ namespace MilitaryGlory
         private void OnUnitRecruited(CharacterObject troop, int count)
         {
             if (troop == null || troop.IsHero || count <= 0) return;
-            // This event proves troop type and count, but it contains no source argument.
-            // CurrentSettlement cannot distinguish village volunteers, tavern mercenaries
-            // and prisoners recruited while the player is inside a settlement.
-            string origin = MGText.Get("MG_ORIGIN_UNKNOWN", "Unknown origin");
-            string mainId = GetLedgerId(MobileParty.MainParty?.Party);
-            if (string.IsNullOrEmpty(mainId)) return;
+            // The village recruitment UI reliably reports this generic event but does not
+            // include its source. Capture the campaign's current settlement at the instant
+            // of recruitment. More specific prisoner/quest events below may refine it.
+            Settlement settlement = Settlement.CurrentSettlement;
+            string origin = settlement?.Name?.ToString() ??
+                MGText.Get("MG_ORIGIN_UNKNOWN", "Unknown origin");
+            AddConfirmedRecruits(troop, count, settlement?.StringId, origin);
+        }
+
+        private void OnTroopRecruited(Hero recruiter, Settlement settlement, Hero source,
+            CharacterObject troop, int count)
+        {
+            if (troop == null || troop.IsHero || count <= 0 || recruiter != Hero.MainHero) return;
+            RefineNewestRecruitOrigins(troop, count, settlement?.StringId,
+                settlement?.Name?.ToString() ?? MGText.Get("MG_ORIGIN_UNKNOWN", "Unknown origin"));
+        }
+
+        private void OnPrisonersRecruited(FlattenedTroopRoster roster)
+        {
+            if (roster == null) return;
+            foreach (var group in roster.Where(x => x.Troop != null && !x.Troop.IsHero).GroupBy(x => x.Troop))
+                RefineNewestRecruitOrigins(group.Key, group.Count(), null,
+                    MGText.Get("MG_ORIGIN_RECRUITED_PRISONER", "Recruited / incorporated prisoner"));
+        }
+
+        private void AddConfirmedRecruits(CharacterObject troop, int count,
+            string settlementId, string origin)
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            if (main == null || troop == null || count <= 0) return;
+            string mainId = GetLedgerId(main);
             for (int i = 0; i < count; i++)
-                _records.Add(new SoldierRecord(AllocateNumber(), troop.StringId,
-                    mainId, null, origin));
+                _records.Add(new SoldierRecord(AllocateNumber(), troop.StringId, mainId, settlementId, origin));
+        }
+
+        private void RefineNewestRecruitOrigins(CharacterObject troop, int count,
+            string settlementId, string origin)
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            if (main == null || troop == null || count <= 0) return;
+            string mainId = GetLedgerId(main);
+            // These source-rich callbacks describe the same confirmed recruits created by
+            // OnUnitRecruited; they enrich those identities and never create or remove one.
+            foreach (SoldierRecord record in _records.Where(x => x.IsActive && x.PartyId == mainId &&
+                         x.CharacterId == troop.StringId)
+                     .OrderByDescending(x => x.Number).Take(count))
+            {
+                record.BirthplaceSettlementId = settlementId;
+                record.OriginText = origin;
+            }
+        }
+
+        private void OnTroopsDeserted(MobileParty party, TroopRoster desertedTroops)
+        {
+            if (party != MobileParty.MainParty || desertedTroops == null) return;
+            string mainId = GetLedgerId(party.Party);
+            foreach (TroopRosterElement element in desertedTroops.GetTroopRoster()
+                         .Where(x => x.Character != null && !x.Character.IsHero && x.Number > 0))
+            {
+                foreach (SoldierRecord record in _records.Where(x => x.IsActive &&
+                             x.PartyId == mainId && x.CharacterId == element.Character.StringId &&
+                             string.IsNullOrEmpty(x.PendingDestinationPartyId))
+                         .OrderBy(x => x.Number).Take(element.Number).ToList())
+                    ArchiveRecord(record, InactiveLeft, MGText.Get("MG_LEDGER_DESERTED", "Deserted"),
+                        ConfirmedLossEvent.Desertion);
+            }
+        }
+
+        private void OnTroopGivenToSettlement(Hero giver, Settlement settlement, TroopRoster roster)
+        {
+            if (giver != Hero.MainHero || settlement == null || roster == null) return;
+            string mainId = GetLedgerId(MobileParty.MainParty?.Party);
+            string status = MGText.Get("MG_STATUS_TRANSFER_GARRISON", "Transferred to garrison at ") + settlement.Name;
+            foreach (TroopRosterElement element in roster.GetTroopRoster()
+                         .Where(x => x.Character != null && !x.Character.IsHero && x.Number > 0))
+                foreach (SoldierRecord record in _records.Where(x => x.IsActive && x.PartyId == mainId &&
+                             x.CharacterId == element.Character.StringId)
+                         .OrderBy(x => x.Number).Take(element.Number).ToList())
+                    ArchiveRecord(record, InactiveLeft, status, ConfirmedLossEvent.GarrisonTransfer);
+        }
+
+        public IReadOnlyList<SoldierRecord> GetAllRecords()
+        {
+            SynchronizeAll();
+            // Reading the ledger must never retire dossiers. Bannerlord can expose a
+            // transiently reduced MemberRoster after battles and while other screens are
+            // committing changes; treating that snapshot as a real departure used to
+            // archive veterans and recreate the same troop stack with zero defeats.
+            return _records.Where(x => x != null).OrderBy(x => x.Number).ToList();
+        }
+
+        internal bool IsRecordInMainParty(SoldierRecord record)
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            return record != null && record.IsActive && main != null &&
+                   record.PartyId == GetLedgerId(main) &&
+                   string.IsNullOrEmpty(record.PendingDestinationPartyId);
         }
 
         internal void AuthorizePartyScreenAdditions(PartyBase leftOwnerParty, TroopRoster leftMemberRoster,
@@ -233,8 +349,13 @@ namespace MilitaryGlory
             Settlement originSettlement = fromGarrison
                 ? otherParty.MobileParty.GarrisonPartyComponent.Settlement
                 : null;
-            string originText = originSettlement?.Name?.ToString() ??
-                MGText.Get("MG_ORIGIN_UNKNOWN", "Unknown origin");
+            Hero sourceLeader = otherParty?.MobileParty?.LeaderHero;
+            string originText = originSettlement != null
+                ? MGText.Get("MG_ORIGIN_GARRISON_PREFIX", "From garrison at ") + originSettlement.Name
+                : sourceLeader != null
+                    ? MGText.Get("MG_ORIGIN_PARTY_PREFIX", "Transferred from ") + sourceLeader.Name +
+                      MGText.Get("MG_STATUS_PARTY_SUFFIX", "'s party")
+                    : MGText.Get("MG_ORIGIN_UNKNOWN", "Unknown origin");
             foreach (var element in finalMainRoster.GetTroopRoster()
                          .Where(x => x.Character != null && !x.Character.IsHero && x.Number > 0))
             {
@@ -319,7 +440,8 @@ namespace MilitaryGlory
                 int transferCount = System.Math.Min(confirmedArrivals, departingRecords.Count);
                 foreach (var record in departingRecords.Take(transferCount)) record.PartyId = destinationId;
                 foreach (var record in departingRecords.Skip(transferCount))
-                    ArchiveRecord(record, InactiveLeft);
+                    ArchiveRecord(record, InactiveLeft, DescribeDeparture(destinationParty),
+                        ConfirmedLossEvent.PartyScreenDeparture);
             }
         }
 
@@ -358,8 +480,7 @@ namespace MilitaryGlory
             bool hasEligibleDossier = IsTrackedParty(party) &&
                 _records.Any(x => x.IsActive && x.PartyId == GetLedgerId(party) &&
                 string.IsNullOrEmpty(x.PendingDestinationPartyId) &&
-                party.MemberRoster.GetTroopRoster().Any(r =>
-                    r.Character?.StringId == x.CharacterId && r.Number > 0));
+                !x.IsWounded);
             if (BattleResultTracker.BeginBattle(hasEligibleDossier, false))
             {
                 InformationManager.DisplayMessage(new InformationMessage(
@@ -379,8 +500,7 @@ namespace MilitaryGlory
             bool shouldTrack = playerRelated && involvedTrackedParties.Any(party =>
                 _records.Any(x => x.IsActive && x.PartyId == GetLedgerId(party) &&
                                   string.IsNullOrEmpty(x.PendingDestinationPartyId) &&
-                                  party.MemberRoster.GetTroopRoster().Any(r =>
-                                      r.Character?.StringId == x.CharacterId && r.Number > 0)));
+                                  !x.IsWounded));
             if (BattleResultTracker.BeginBattle(shouldTrack, forceReset))
             {
                 InformationManager.DisplayMessage(new InformationMessage(
@@ -391,6 +511,7 @@ namespace MilitaryGlory
         private void OnMapEventEnded(TaleWorlds.CampaignSystem.MapEvents.MapEvent mapEvent)
         {
             TryFinalizeBattle(mapEvent);
+            ArchiveDefeatedMainParty(mapEvent);
             BattleResultTracker.EndBattle();
             // MissionEnded fires before Bannerlord has necessarily committed the mission's
             // survivors back to PartyBase.MemberRoster.  Reconciliation during that window
@@ -400,6 +521,19 @@ namespace MilitaryGlory
             // event has finished committing its casualties by this callback, so this is the
             // first safe point at which to reconcile the campaign roster.
             SynchronizeAll();
+        }
+
+        private void ArchiveDefeatedMainParty(TaleWorlds.CampaignSystem.MapEvents.MapEvent mapEvent)
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            if (main == null || mapEvent == null || !mapEvent.HasWinner || mapEvent.Winner == null) return;
+            bool involved = mapEvent.InvolvedParties.Contains(main);
+            bool winner = mapEvent.Winner.Parties.Any(x => x.Party == main);
+            if (!involved || winner) return;
+            string mainId = GetLedgerId(main);
+            foreach (SoldierRecord record in _records.Where(x => x.IsActive && x.PartyId == mainId).ToList())
+                ArchiveRecord(record, "defeated", MGText.Get("MG_LEDGER_DEFEATED", "Lost after defeat"),
+                    ConfirmedLossEvent.PartyDefeat);
         }
 
         private void TryFinalizeBattle(TaleWorlds.CampaignSystem.MapEvents.MapEvent mapEvent)
@@ -442,7 +576,8 @@ namespace MilitaryGlory
                 record.AddWound();
                 record.IsWounded = true;
             }
-            foreach (var record in fallen) ArchiveRecord(record, InactiveDead);
+            foreach (var record in fallen)
+                ArchiveRecord(record, InactiveDead, null, ConfirmedLossEvent.BattleDeath);
         }
 
         internal void ApplyFinalBattleResult(
@@ -463,11 +598,13 @@ namespace MilitaryGlory
                 if (troop == null || troop.IsHero) continue;
                 int dead = eventParty.DiedInBattle.GetTroopCount(troop);
                 int wounded = eventParty.WoundedInBattle.GetTroopCount(troop);
-                int finalCount = party.MemberRoster.GetTroopCount(troop);
                 int documented = _records.Count(x => x.IsActive && x.PartyId == ledgerId &&
                     x.CharacterId == characterId && !x.IsWounded &&
                     string.IsNullOrEmpty(x.PendingDestinationPartyId));
-                int participated = System.Math.Min(documented, finalCount + dead);
+                // The numbered ledger is the authoritative pre-battle roster. Never reduce
+                // participation because Bannerlord's post-battle MemberRoster happens to be
+                // incomplete while the MapEvent is being committed.
+                int participated = documented;
                 if (participated > 0 || dead > 0 || wounded > 0)
                     troopResults.Add(System.Tuple.Create(troop, participated, dead, wounded));
             }
@@ -853,7 +990,8 @@ namespace MilitaryGlory
                 // retired. Until the Hero, clan, fief, mobile party and promoted-origin entry
                 // all succeed, the source soldier and permanent numbered dossier remain intact.
                 party.MemberRoster.AddToCounts(troop, -1, false, record.IsWounded ? -1 : 0);
-                ArchiveRecord(record, InactivePromoted);
+                ArchiveRecord(record, InactivePromoted, MGText.Get("MG_LEDGER_PROMOTED", "Ennobled"),
+                    ConfirmedLossEvent.Ennoblement);
                 InformationManager.DisplayMessage(new InformationMessage(heroName + MGText.Get("MG_SUCCESS_MIDDLE", " has been ennobled and founded clan ") + clanName +
                     MGText.Get("MG_SUCCESS_ORIGIN", ". (Origin: ") + _promotedOrigins[hero.StringId] + ")"));
                 ClearConversationCandidate();
@@ -999,16 +1137,74 @@ namespace MilitaryGlory
         public void SynchronizeAll()
         {
             if (MobileParty.MainParty?.Party == null) return;
-            // PartyBase rosters are not authoritative while a battle is armed. In
-            // particular, mission teardown may temporarily expose too few (or zero) members
-            // for a troop type. Preserve the frozen pre-battle dossiers until OnMapEventEnded.
-            if (BattleResultTracker.IsArmed) return;
-            // Only the party personally led by the player owns live dossiers. An explicit
-            // death, confirmed departure, or completed promotion may retire one.
-            // Roster counts are reconciliation evidence only. Identity must come from an
-            // explicit recruitment, departure, promotion, or battle result.
-            SynchronizeParty(MobileParty.MainParty.Party);
+            // The numbered ledger is authoritative. Synchronization may maintain metadata,
+            // but it must never compare native stack counts to add, remove, re-type or retire
+            // an identity. Every roster mutation is handled by its explicit event path.
+            SynchronizeWoundedState(MobileParty.MainParty.Party);
             EnsureNumberHighWaterMark();
+        }
+
+        private void SynchronizeWoundedState(PartyBase party)
+        {
+            if (party?.MemberRoster == null || BattleResultTracker.IsArmed ||
+                PartyVMMixin.IsPartyScreenActive) return;
+            string ledgerId = GetLedgerId(party);
+            foreach (var group in _records.Where(x => x.IsActive && x.PartyId == ledgerId &&
+                         string.IsNullOrEmpty(x.PendingDestinationPartyId)).GroupBy(x => x.CharacterId))
+            {
+                CharacterObject troop = MBObjectManager.Instance.GetObject<CharacterObject>(group.Key);
+                if (troop == null) continue;
+                var records = group.OrderBy(x => x.Number).ToList();
+                TroopRosterElement native = party.MemberRoster.GetTroopRoster()
+                    .FirstOrDefault(x => x.Character == troop);
+
+                // A complete-count match is a safety precondition, not authority to mutate
+                // identities. On any mismatch leave all dossiers untouched. When it matches,
+                // update health only, preserving already-wounded identities where possible.
+                if (native.Character == null || native.Number != records.Count) continue;
+                int woundedCount = System.Math.Max(0,
+                    System.Math.Min(native.WoundedNumber, records.Count));
+                var wounded = records.Where(x => x.IsWounded).Take(woundedCount).ToList();
+                if (wounded.Count < woundedCount)
+                    wounded.AddRange(records.Where(x => !x.IsWounded).Take(woundedCount - wounded.Count));
+                foreach (SoldierRecord record in records) record.IsWounded = wounded.Contains(record);
+            }
+        }
+
+        private void OnHourlyTick()
+        {
+            // Losses require positive evidence from the battle, desertion, transfer,
+            // sacrifice or promotion paths. A raw downward roster mismatch is not reliable
+            // evidence: the campaign roster is temporarily incomplete during several native
+            // transitions. Preserve the existing identities and their accumulated defeats.
+            SynchronizeAll();
+        }
+
+        internal Dictionary<string, int> SnapshotMainPartyForSacrifice()
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            return main?.MemberRoster?.GetTroopRoster()
+                .Where(x => x.Character != null && !x.Character.IsHero)
+                .ToDictionary(x => x.Character.StringId, x => x.Number)
+                ?? new Dictionary<string, int>();
+        }
+
+        internal void ArchiveSacrificedTroops(IReadOnlyDictionary<string, int> before)
+        {
+            PartyBase main = MobileParty.MainParty?.Party;
+            if (main == null || before == null) return;
+            string mainId = GetLedgerId(main);
+            foreach (var entry in before)
+            {
+                CharacterObject troop = MBObjectManager.Instance.GetObject<CharacterObject>(entry.Key);
+                int after = troop == null ? 0 : main.MemberRoster.GetTroopCount(troop);
+                int lost = System.Math.Max(0, entry.Value - after);
+                foreach (SoldierRecord record in _records.Where(x => x.IsActive && x.PartyId == mainId &&
+                             x.CharacterId == entry.Key).OrderBy(x => x.Number).Take(lost).ToList())
+                    ArchiveRecord(record, InactiveDead,
+                        MGText.Get("MG_LEDGER_SACRIFICED", "Killed covering the retreat"),
+                        ConfirmedLossEvent.RetreatSacrifice);
+            }
         }
 
         public void FinishPartyScreenTransaction(bool fromCancel)
@@ -1017,9 +1213,15 @@ namespace MilitaryGlory
             {
                 string destination = record.PendingDestinationPartyId;
                 record.PendingDestinationPartyId = null;
-                if (fromCancel) continue;
-                if (destination == "__dismiss__") ArchiveRecord(record, InactiveLeft);
+                if (fromCancel)
+                {
+                    record.PendingDestinationText = null;
+                    continue;
+                }
+                if (destination == "__dismiss__") ArchiveRecord(record, InactiveLeft,
+                    record.PendingDestinationText, ConfirmedLossEvent.ConfirmedDismissal);
                 else if (!string.IsNullOrEmpty(destination)) record.PartyId = destination;
+                record.PendingDestinationText = null;
             }
 
             if (fromCancel)
@@ -1029,54 +1231,6 @@ namespace MilitaryGlory
             }
             _pendingUpgradeOrigins.Clear();
             SynchronizeAll();
-        }
-
-        private void SynchronizeParty(PartyBase party)
-        {
-            // PartyScreen upgrades currently live only in its temporary roster. Comparing
-            // them with PartyBase.MemberRoster here would see the old stack and convert the
-            // dossiers straight back to their pre-upgrade type.
-            string ledgerId = GetLedgerId(party);
-            if (_pendingUpgradeOrigins.Keys.Any(x => x.PartyId == ledgerId)) return;
-
-            var roster = party.MemberRoster.GetTroopRoster().Where(x => x.Character != null && !x.Character.IsHero).ToList();
-            // Never infer an individual conversion from simultaneous stack-count changes.
-            // A departing veteran and an unrelated recruit can otherwise look exactly like
-            // a one-for-one conversion and transfer the veteran's number and merit. Dossiers
-            // move between troop types only in OnPlayerUpgradedTroops, where the game has
-            // explicitly reported a real upgrade.
-
-            foreach (var element in roster)
-            {
-                var character = element.Character;
-                // Pending transfers already changed the temporary native rosters, but their
-                // dossier ownership must remain untouched until the party screen is confirmed.
-                var records = _records.Where(x => x.IsActive && x.PartyId == ledgerId && x.CharacterId == character.StringId &&
-                                                   string.IsNullOrEmpty(x.PendingDestinationPartyId))
-                    .OrderBy(x => x.Number).ToList();
-                // Never infer departure or death from a downward stack-count mismatch.
-                // Legitimate changes are handled by their explicit events/transactions;
-                // reconciliation is diagnostic and recovery-only.
-                records = records.Take(element.Number).ToList();
-                var wounded = records.Where(x => x.IsWounded).Take(element.WoundedNumber).ToList();
-                if (wounded.Count < element.WoundedNumber)
-                {
-                    // The native roster exposes only a wounded count, not wounded identities.
-                    // Preserve every still-valid wounded dossier, then randomly assign only
-                    // the missing wounded slots among the remaining virtual individuals.
-                    var available = records.Where(x => !wounded.Contains(x)).ToList();
-                    var random = new System.Random(ledgerId.GetHashCode() ^ character.StringId.GetHashCode() ^
-                                                   element.WoundedNumber ^ records.Count);
-                    Shuffle(available, random);
-                    wounded.AddRange(available.Take(element.WoundedNumber - wounded.Count));
-                }
-                foreach (var record in records) record.IsWounded = wounded.Contains(record);
-            }
-
-            // A troop type disappearing from the roster is not, by itself, authority to
-            // retire its dossiers. Battle deaths, confirmed dismissals/transfers and loss
-            // of a tracked settlement have their own explicit paths. Keeping the records
-            // active here prevents a transient native count from becoming permanent data loss.
         }
 
         public IReadOnlyList<SoldierRecord> GetRecords(CharacterObject character, PartyBase party, bool synchronize = true)
@@ -1094,14 +1248,34 @@ namespace MilitaryGlory
         public void MarkPendingTransfer(SoldierRecord record, PartyBase destination)
         {
             if (record != null && _records.Contains(record))
+            {
                 record.PendingDestinationPartyId = IsTrackedParty(destination) ? GetLedgerId(destination) : "__dismiss__";
+                record.PendingDestinationText = DescribeDeparture(destination);
+            }
         }
 
-        private static void ArchiveRecord(SoldierRecord record, string status)
+        private static string DescribeDeparture(PartyBase destination)
+        {
+            Settlement garrison = destination?.MobileParty?.GarrisonPartyComponent?.Settlement;
+            if (garrison != null)
+                return MGText.Get("MG_STATUS_TRANSFER_GARRISON", "Transferred to garrison at ") +
+                       garrison.Name;
+            Hero leader = destination?.MobileParty?.LeaderHero;
+            if (leader != null)
+                return MGText.Get("MG_STATUS_TRANSFER_PARTY", "Transferred to ") + leader.Name +
+                       MGText.Get("MG_STATUS_PARTY_SUFFIX", "'s party");
+            return MGText.Get("MG_STATUS_TRANSFERRED", "Transferred / dismissed");
+        }
+
+        private static void ArchiveRecord(SoldierRecord record, string status, string statusText,
+            ConfirmedLossEvent evidence)
         {
             if (record == null || !record.IsActive) return;
+            record.CaptureLeftDate(CampaignTime.Now);
             record.InactiveStatus = status;
+            record.InactiveStatusText = statusText;
             record.PendingDestinationPartyId = null;
+            record.PendingDestinationText = null;
         }
 
         private int AllocateNumber()
@@ -1157,5 +1331,23 @@ namespace MilitaryGlory
             }
         }
 
+    }
+
+    [HarmonyPatch(typeof(EncounterGameMenuBehavior), "RemoveTroopsForTryToGetAway")]
+    internal static class MilitaryGloryRetreatSacrificePatch
+    {
+        private static bool Prepare() => AccessTools.Method(
+            typeof(EncounterGameMenuBehavior), "RemoveTroopsForTryToGetAway") != null;
+
+        private static void Prefix(out Dictionary<string, int> __state)
+        {
+            __state = MilitaryGloryBehavior.Instance?.SnapshotMainPartyForSacrifice()
+                      ?? new Dictionary<string, int>();
+        }
+
+        private static void Postfix(Dictionary<string, int> __state)
+        {
+            MilitaryGloryBehavior.Instance?.ArchiveSacrificedTroops(__state);
+        }
     }
 }

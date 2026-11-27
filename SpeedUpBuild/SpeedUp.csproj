@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>SpeedUp</AssemblyName>
+    <RootNamespace>SpeedUp</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <Reference Include="TaleWorlds.CampaignSystem" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.Core" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.Core.dll" Private="false" />
+    <Reference Include="TaleWorlds.Library" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.Library.dll" Private="false" />
+    <Reference Include="TaleWorlds.InputSystem" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.InputSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.MountAndBlade" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.MountAndBlade.dll" Private="false" />
+    <Reference Include="TaleWorlds.ObjectSystem" HintPath="..\..\..\bin\Win64_Shipping_Client\TaleWorlds.ObjectSystem.dll" Private="false" />
+    <Reference Include="SandBox.View" HintPath="..\..\SandBox\bin\Win64_Shipping_Client\SandBox.View.dll" Private="false" />
+  </ItemGroup>
+</Project>

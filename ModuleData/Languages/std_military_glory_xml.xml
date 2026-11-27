@@ -12,6 +12,25 @@
     <string id="MG_UI_ACTION" text="Action" />
     <string id="MG_UI_TALK" text="Talk" />
     <string id="MG_UI_ROSTER_HINT" text="Military Glory Roster" />
+    <string id="MG_UI_LEDGER" text="Roster" />
+    <string id="MG_UI_LEDGER_TITLE" text="Complete Soldier Roster" />
+    <string id="MG_UI_ORIGIN" text="Recruitment origin" />
+    <string id="MG_LEDGER_IN_PARTY" text="In party" />
+    <string id="MG_LEDGER_DEAD" text="Killed in action" />
+    <string id="MG_LEDGER_PROMOTED" text="Ennobled" />
+    <string id="MG_LEDGER_DESERTED" text="Deserted" />
+    <string id="MG_LEDGER_DEFEATED" text="Lost after defeat" />
+    <string id="MG_LEDGER_MISSING" text="Missing" />
+    <string id="MG_LEDGER_SACRIFICED" text="Killed covering the retreat" />
+    <string id="MG_ORIGIN_RECRUITED_PRISONER" text="Recruited / incorporated prisoner" />
+    <string id="MG_ORIGIN_QUEST_REWARD" text="Quest reward recruitment" />
+    <string id="MG_ORIGIN_OTHER" text="Joined through another source" />
+    <string id="MG_STATUS_TRANSFERRED" text="Transferred / dismissed" />
+    <string id="MG_STATUS_TRANSFER_GARRISON" text="Transferred to garrison at " />
+    <string id="MG_STATUS_TRANSFER_PARTY" text="Transferred to " />
+    <string id="MG_STATUS_PARTY_SUFFIX" text="'s party" />
+    <string id="MG_ORIGIN_GARRISON_PREFIX" text="From garrison at " />
+    <string id="MG_ORIGIN_PARTY_PREFIX" text="Transferred from " />
     <string id="MG_DLG_OFFER_UNQUALIFIED" text="I wish to reward you for your services." />
     <string id="MG_DLG_OFFER" text="I wish to reward you for your services. Your military glory merits lordship." />
     <string id="MG_DLG_ACCEPT" text="Yes. I would be honored to be considered." />
@@ -30,5 +49,20 @@
     <string id="MG_BATTLE_TRACKING_STARTED" text="Military Glory: battle merit tracking started." />
     <string id="MG_MODULE_ACTIVE" text="Military Glory: tracking module loaded (build 1469)." />
     <string id="MG_ORIGIN_LEGACY_SAVE" text="Legacy save initial party" />
+    <string id="MG_UI_GUARDS" text="Imperial Guard" />
+    <string id="MG_UI_MERIT" text="Military glory" />
+    <string id="MG_UI_SOURCE" text="Source" />
+    <string id="MG_UI_STATE" text="Status" />
+    <string id="MG_UI_KILLS_SHORT" text="Kills" />
+    <string id="MG_UI_WOUNDS_SHORT" text="Wounds" />
+    <string id="MG_UI_MERIT_SHORT" text="Merit" />
+    <string id="MG_UI_JOIN_DATE" text="Joined" />
+    <string id="MG_UI_LEAVE_DATE" text="Left" />
+    <string id="MG_SEASON_SPRING" text="Spring " />
+    <string id="MG_SEASON_SUMMER" text="Summer " />
+    <string id="MG_SEASON_AUTUMN" text="Autumn " />
+    <string id="MG_SEASON_WINTER" text="Winter " />
+    <string id="MG_DATE_YEAR_SUFFIX" text=" " />
+    <string id="MG_DATE_DAY_SUFFIX" text="" />
   </strings>
 </base>
